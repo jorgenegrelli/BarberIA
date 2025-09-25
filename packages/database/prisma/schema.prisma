@@ -1,0 +1,696 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../node_modules/.prisma/client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Enum definitions
+enum UserRole {
+  customer
+  professional
+  admin
+}
+
+enum AppointmentStatus {
+  booked
+  confirmed
+  in_progress
+  completed
+  cancelled
+  no_show
+  waitlist
+}
+
+enum AppointmentSource {
+  web
+  app
+  admin
+  widget
+  facebook
+}
+
+enum PaymentMethod {
+  card
+  cash
+  pix
+  online
+  voucher
+}
+
+enum PaymentProvider {
+  stripe
+  pagarme
+  mercadopago
+  internal
+}
+
+enum PaymentStatus {
+  pending
+  processing
+  completed
+  failed
+  cancelled
+  refunded
+}
+
+enum NotificationChannel {
+  push
+  email
+  sms
+}
+
+enum NotificationStatus {
+  pending
+  sent
+  delivered
+  failed
+  read
+}
+
+enum TabItemType {
+  service
+  product
+  package
+}
+
+enum WaitlistStatus {
+  waiting
+  notified
+  booked
+  expired
+}
+
+enum DesiredPeriod {
+  morning
+  afternoon
+  evening
+  anytime
+}
+
+// Core entities
+model Organization {
+  id          String    @id @default(uuid())
+  name        String
+  slug        String    @unique
+  plan        String    @default("basic") // basic, premium, enterprise
+  settings    Json      @default("{}")
+  logoUrl     String?   @map("logo_url")
+  website     String?
+  description String?
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  // Relations
+  locations               Location[]
+  users                   User[]
+  professionals           Professional[]
+  services                Service[]
+  servicePackages         ServicePackage[]
+  inventoryProducts       InventoryProduct[]
+  inventoryMovements      InventoryMovement[]
+  appointments            Appointment[]
+  waitlist                Waitlist[]
+  tabs                    Tab[]
+  payments                Payment[]
+  commissions             Commission[]
+  vouchers                Voucher[]
+  notifications           Notification[]
+  campaigns               Campaign[]
+  returnMessageRules      ReturnMessageRule[]
+  satisfactionSurveys     SatisfactionSurvey[]
+  loyaltyPointLedgers     LoyaltyPointLedger[]
+  customerClubMemberships CustomerClubMembership[]
+  birthdayJobLogs         BirthdayJobLog[]
+  auditLogs               AuditLog[]
+  socialPosts             SocialPost[]
+
+  @@map("organizations")
+}
+
+model Location {
+  id                String  @id @default(uuid())
+  organizationId    String  @map("organization_id")
+  name              String
+  address           String
+  city              String
+  state             String
+  zipCode           String  @map("zip_code")
+  country           String  @default("BR")
+  phone             String?
+  email             String?
+  openingHours      Json    @default("{}") @map("opening_hours") // {monday: {open: "09:00", close: "18:00"}}
+  timezone          String  @default("America/Sao_Paulo")
+  active            Boolean @default(true)
+  allowOnlineBooking Boolean @default(true) @map("allow_online_booking")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  organization  Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  professionals Professional[]
+  appointments  Appointment[]
+  waitlist      Waitlist[]
+
+  @@map("locations")
+}
+
+model User {
+  id                String    @id @default(uuid())
+  organizationId    String    @map("organization_id")
+  role              UserRole
+  name              String
+  email             String
+  phone             String?
+  hashedPassword    String?   @map("hashed_password")
+  avatar            String?
+  locale            String    @default("pt-BR")
+  marketingOptIn    Boolean   @default(false) @map("marketing_opt_in")
+  birthday          DateTime?
+  metadata          Json      @default("{}") // Extra fields per tenant
+  emailVerified     Boolean   @default(false) @map("email_verified")
+  phoneVerified     Boolean   @default(false) @map("phone_verified")
+  lastLoginAt       DateTime? @map("last_login_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  deletedAt         DateTime? @map("deleted_at")
+
+  // Relations
+  organization            Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  professional            Professional?
+  customerAppointments    Appointment[]            @relation("CustomerAppointments")
+  customerTabs            Tab[]                    @relation("CustomerTabs")
+  notifications           Notification[]
+  satisfactionSurveys     SatisfactionSurvey[]
+  loyaltyPointLedgers     LoyaltyPointLedger[]
+  customerClubMemberships CustomerClubMembership[]
+  waitlist                Waitlist[]
+  auditLogs               AuditLog[]               @relation("AuditLogActor")
+  socialPosts             SocialPost[]
+  deviceTokens            DeviceToken[]
+
+  @@unique([organizationId, email])
+  @@map("users")
+}
+
+model Professional {
+  id               String  @id @default(uuid())
+  userId           String  @unique @map("user_id")
+  locationId       String  @map("location_id")
+  bio              String?
+  specialties      String[] // Array of specialties
+  commissionRules  Json    @default("{}") @map("commission_rules") // Rules for commission calculation
+  workingHours     Json    @default("{}") @map("working_hours") // Override location hours
+  breaks           Json    @default("[]") // Break periods during the day
+  acceptsOnlineBooking Boolean @default(true) @map("accepts_online_booking")
+  averageRating    Decimal @default(0) @map("average_rating") @db.Decimal(3, 2)
+  totalReviews     Int     @default(0) @map("total_reviews")
+  active           Boolean @default(true)
+
+  // Relations
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  location     Location       @relation(fields: [locationId], references: [id])
+  appointments Appointment[]
+  commissions  Commission[]
+  vouchers     Voucher[]
+  socialPosts  SocialPost[]
+
+  @@map("professionals")
+}
+
+model Service {
+  id             String   @id @default(uuid())
+  organizationId String   @map("organization_id")
+  name           String
+  description    String?
+  durationMinutes Int     @map("duration_minutes")
+  price          Decimal  @db.Decimal(10, 2)
+  category       String?
+  color          String?  // For calendar display
+  bufferMinutes  Int      @default(0) @map("buffer_minutes") // Time between appointments
+  active         Boolean  @default(true)
+  allowOnlineBooking Boolean @default(true) @map("allow_online_booking")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  organization        Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  appointments        Appointment[]
+  tabItems            TabItem[]
+  servicePackageItems ServicePackageItem[]
+  returnMessageRules  ReturnMessageRule[]
+
+  @@map("services")
+}
+
+model ServicePackage {
+  id             String    @id @default(uuid())
+  organizationId String    @map("organization_id")
+  name           String
+  description    String?
+  price          Decimal   @db.Decimal(10, 2)
+  validityDays   Int?      @map("validity_days") // Package expires after X days
+  active         Boolean   @default(true)
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  items        ServicePackageItem[]
+  tabItems     TabItem[]
+  purchases    ServicePackagePurchase[]
+
+  @@map("service_packages")
+}
+
+model ServicePackageItem {
+  id               String  @id @default(uuid())
+  servicePackageId String  @map("service_package_id")
+  serviceId        String  @map("service_id")
+  quantity         Int
+
+  // Relations
+  servicePackage ServicePackage @relation(fields: [servicePackageId], references: [id], onDelete: Cascade)
+  service        Service        @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@unique([servicePackageId, serviceId])
+  @@map("service_package_items")
+}
+
+model ServicePackagePurchase {
+  id               String    @id @default(uuid())
+  servicePackageId String    @map("service_package_id")
+  customerId       String    @map("customer_id")
+  sessionsTotal    Int       @map("sessions_total")
+  sessionsUsed     Int       @default(0) @map("sessions_used")
+  purchasePrice    Decimal   @map("purchase_price") @db.Decimal(10, 2)
+  expiresAt        DateTime? @map("expires_at")
+  purchasedAt      DateTime  @default(now()) @map("purchased_at")
+
+  // Relations
+  servicePackage ServicePackage @relation(fields: [servicePackageId], references: [id])
+
+  @@map("service_package_purchases")
+}
+
+model InventoryProduct {
+  id             String    @id @default(uuid())
+  organizationId String    @map("organization_id")
+  name           String
+  description    String?
+  sku            String?
+  category       String?
+  costPrice      Decimal   @map("cost_price") @db.Decimal(10, 2)
+  sellingPrice   Decimal   @map("selling_price") @db.Decimal(10, 2)
+  currentStock   Int       @default(0) @map("current_stock")
+  minThreshold   Int       @default(0) @map("min_threshold")
+  trackExpiry    Boolean   @default(false) @map("track_expiry")
+  active         Boolean   @default(true)
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  movements          InventoryMovement[]
+  tabItems           TabItem[]
+
+  @@unique([organizationId, sku])
+  @@map("inventory_products")
+}
+
+model InventoryMovement {
+  id              String    @id @default(uuid())
+  organizationId  String    @map("organization_id")
+  productId       String    @map("product_id")
+  type            String    // in, out, adjustment
+  quantity        Int
+  unitCost        Decimal?  @map("unit_cost") @db.Decimal(10, 2)
+  totalCost       Decimal?  @map("total_cost") @db.Decimal(10, 2)
+  reason          String?   // purchase, sale, adjustment, expired, etc.
+  referenceType   String?   @map("reference_type") // tab, appointment, etc.
+  referenceId     String?   @map("reference_id")
+  expiresAt       DateTime? @map("expires_at")
+  batchNumber     String?   @map("batch_number")
+  notes           String?
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  // Relations
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  product      InventoryProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@map("inventory_movements")
+}
+
+model Appointment {
+  id             String            @id @default(uuid())
+  organizationId String            @map("organization_id")
+  locationId     String            @map("location_id")
+  professionalId String            @map("professional_id")
+  customerId     String            @map("customer_id")
+  serviceId      String            @map("service_id")
+  startsAt       DateTime          @map("starts_at")
+  endsAt         DateTime          @map("ends_at")
+  status         AppointmentStatus @default(booked)
+  source         AppointmentSource @default(admin)
+  notes          String?
+  remindersSent  Json              @default("[]") @map("reminders_sent") // Array of sent reminder types
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  // Relations
+  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  location           Location            @relation(fields: [locationId], references: [id])
+  professional       Professional        @relation(fields: [professionalId], references: [id])
+  customer           User                @relation("CustomerAppointments", fields: [customerId], references: [id])
+  service            Service             @relation(fields: [serviceId], references: [id])
+  tab                Tab?
+  satisfactionSurvey SatisfactionSurvey?
+
+  @@map("appointments")
+}
+
+model Waitlist {
+  id             String        @id @default(uuid())
+  organizationId String        @map("organization_id")
+  locationId     String        @map("location_id")
+  customerId     String        @map("customer_id")
+  date           DateTime      // Desired date
+  desiredPeriod  DesiredPeriod @map("desired_period")
+  status         WaitlistStatus @default(waiting)
+  notifiedAt     DateTime?     @map("notified_at")
+  reservedUntil  DateTime?     @map("reserved_until") // Slot reservation expiry
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  location     Location     @relation(fields: [locationId], references: [id])
+  customer     User         @relation(fields: [customerId], references: [id])
+
+  @@map("waitlist")
+}
+
+model Tab {
+  id             String    @id @default(uuid())
+  organizationId String    @map("organization_id")
+  appointmentId  String?   @unique @map("appointment_id") // Optional: linked to appointment
+  customerId     String    @map("customer_id")
+  subtotal       Decimal   @db.Decimal(10, 2)
+  discounts      Decimal   @default(0) @db.Decimal(10, 2)
+  total          Decimal   @db.Decimal(10, 2)
+  status         String    @default("open") // open, paid, cancelled
+  notes          String?
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  appointment  Appointment? @relation(fields: [appointmentId], references: [id])
+  customer     User         @relation("CustomerTabs", fields: [customerId], references: [id])
+  items        TabItem[]
+  payments     Payment[]
+  commissions  Commission[]
+
+  @@map("tabs")
+}
+
+model TabItem {
+  id               String      @id @default(uuid())
+  tabId            String      @map("tab_id")
+  type             TabItemType
+  serviceId        String?     @map("service_id")
+  productId        String?     @map("product_id")
+  servicePackageId String?     @map("service_package_id")
+  quantity         Int
+  unitPrice        Decimal     @map("unit_price") @db.Decimal(10, 2)
+  discount         Decimal     @default(0) @db.Decimal(10, 2)
+  total            Decimal     @db.Decimal(10, 2)
+
+  // Relations
+  tab            Tab              @relation(fields: [tabId], references: [id], onDelete: Cascade)
+  service        Service?         @relation(fields: [serviceId], references: [id])
+  product        InventoryProduct? @relation(fields: [productId], references: [id])
+  servicePackage ServicePackage?  @relation(fields: [servicePackageId], references: [id])
+
+  @@map("tab_items")
+}
+
+model Payment {
+  id              String          @id @default(uuid())
+  organizationId  String          @map("organization_id")
+  tabId           String          @map("tab_id")
+  method          PaymentMethod
+  provider        PaymentProvider?
+  amount          Decimal         @db.Decimal(10, 2)
+  status          PaymentStatus   @default(pending)
+  transactionId   String?         @map("transaction_id") // External transaction ID
+  metadata        Json            @default("{}") // Provider-specific data
+  processingFee   Decimal?        @map("processing_fee") @db.Decimal(10, 2)
+  netAmount       Decimal?        @map("net_amount") @db.Decimal(10, 2)
+  paidAt          DateTime?       @map("paid_at")
+  createdAt       DateTime        @default(now()) @map("created_at")
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  tab          Tab          @relation(fields: [tabId], references: [id], onDelete: Cascade)
+
+  @@map("payments")
+}
+
+model Commission {
+  id             String    @id @default(uuid())
+  organizationId String    @map("organization_id")
+  professionalId String    @map("professional_id")
+  tabId          String    @map("tab_id")
+  amount         Decimal   @db.Decimal(10, 2)
+  rulesSnapshot  Json      @map("rules_snapshot") // Commission rules at time of calculation
+  settledAt      DateTime? @map("settled_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  professional Professional @relation(fields: [professionalId], references: [id])
+  tab          Tab          @relation(fields: [tabId], references: [id])
+
+  @@map("commissions")
+}
+
+model Voucher {
+  id             String   @id @default(uuid())
+  organizationId String   @map("organization_id")
+  professionalId String   @map("professional_id")
+  amount         Decimal  @db.Decimal(10, 2)
+  type           String   // advance, bonus, deduction
+  reason         String
+  createdBy      String   @map("created_by") // User ID who created
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  professional Professional @relation(fields: [professionalId], references: [id])
+
+  @@map("vouchers")
+}
+
+model Notification {
+  id           String              @id @default(uuid())
+  organizationId String            @map("organization_id")
+  userId       String              @map("user_id")
+  channel      NotificationChannel
+  template     String              // Template name
+  subject      String?
+  content      String
+  payload      Json                @default("{}") // Template variables
+  scheduledFor DateTime?           @map("scheduled_for")
+  sentAt       DateTime?           @map("sent_at")
+  deliveredAt  DateTime?           @map("delivered_at")
+  readAt       DateTime?           @map("read_at")
+  status       NotificationStatus  @default(pending)
+  retryCount   Int                 @default(0) @map("retry_count")
+  errorMessage String?             @map("error_message")
+  createdAt    DateTime            @default(now()) @map("created_at")
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id])
+
+  @@map("notifications")
+}
+
+model Campaign {
+  id           String   @id @default(uuid())
+  organizationId String @map("organization_id")
+  title        String
+  content      String
+  audienceQuery Json    @map("audience_query") // Criteria for target audience
+  channels     String[] // push, email, sms
+  scheduledFor DateTime? @map("scheduled_for")
+  sentAt       DateTime? @map("sent_at")
+  sentStats    Json     @default("{}") @map("sent_stats") // delivery statistics
+  createdBy    String   @map("created_by")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("campaigns")
+}
+
+model ReturnMessageRule {
+  id             String              @id @default(uuid())
+  organizationId String              @map("organization_id")
+  serviceId      String?             @map("service_id") // Null = applies to all services
+  daysAfter      Int                 @map("days_after")
+  channel        NotificationChannel
+  template       String
+  active         Boolean             @default(true)
+  createdAt      DateTime            @default(now()) @map("created_at")
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  service      Service?     @relation(fields: [serviceId], references: [id])
+
+  @@map("return_message_rules")
+}
+
+model SatisfactionSurvey {
+  id            String   @id @default(uuid())
+  organizationId String  @map("organization_id")
+  appointmentId String   @unique @map("appointment_id")
+  customerId    String   @map("customer_id")
+  rating        Int      // 1-5 stars
+  comment       String?
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  appointment  Appointment  @relation(fields: [appointmentId], references: [id])
+  customer     User         @relation(fields: [customerId], references: [id])
+
+  @@map("satisfaction_surveys")
+}
+
+model LoyaltyPointLedger {
+  id            String   @id @default(uuid())
+  organizationId String  @map("organization_id")
+  customerId    String   @map("customer_id")
+  delta         Int      // Points added or deducted
+  reason        String   // purchase, redemption, bonus, etc.
+  referenceType String?  @map("reference_type")
+  referenceId   String?  @map("reference_id")
+  balanceAfter  Int      @map("balance_after")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer     User         @relation(fields: [customerId], references: [id])
+
+  @@map("loyalty_point_ledger")
+}
+
+model CustomerClubMembership {
+  id             String   @id @default(uuid())
+  organizationId String   @map("organization_id")
+  customerId     String   @map("customer_id")
+  tier           String   // bronze, silver, gold, platinum
+  discountRules  Json     @default("{}") @map("discount_rules")
+  active         Boolean  @default(true)
+  startedAt      DateTime @default(now()) @map("started_at")
+  endsAt         DateTime? @map("ends_at")
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer     User         @relation(fields: [customerId], references: [id])
+
+  @@unique([organizationId, customerId])
+  @@map("customer_club_memberships")
+}
+
+model BirthdayJobLog {
+  id             String   @id @default(uuid())
+  organizationId String   @map("organization_id")
+  runDate        DateTime @map("run_date") @db.Date
+  totalSent      Int      @map("total_sent")
+  totalOpened    Int      @map("total_opened")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, runDate])
+  @@map("birthday_job_logs")
+}
+
+model SocialPost {
+  id             String   @id @default(uuid())
+  organizationId String   @map("organization_id")
+  professionalId String   @map("professional_id")
+  customerId     String?  @map("customer_id")
+  beforeImage    String?  @map("before_image")
+  afterImage     String   @map("after_image")
+  description    String?
+  tags           String[] // hashtags
+  likes          Int      @default(0)
+  shares         Int      @default(0)
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  professional Professional @relation(fields: [professionalId], references: [id])
+  customer     User?        @relation(fields: [customerId], references: [id])
+
+  @@map("social_posts")
+}
+
+model AuditLog {
+  id             String   @id @default(uuid())
+  organizationId String   @map("organization_id")
+  actorUserId    String   @map("actor_user_id")
+  action         String   // create, update, delete, login, etc.
+  entity         String   // table name
+  entityId       String   @map("entity_id")
+  changes        Json     @default("{}") // before/after values
+  ipAddress      String?  @map("ip_address")
+  userAgent      String?  @map("user_agent")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actor        User         @relation("AuditLogActor", fields: [actorUserId], references: [id])
+
+  @@map("audit_logs")
+}
+
+model DeviceToken {
+  id         String   @id @default(uuid())
+  userId     String   @map("user_id")
+  token      String   @unique
+  platform   String   // ios, android, web
+  active     Boolean  @default(true)
+  lastUsedAt DateTime @default(now()) @map("last_used_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("device_tokens")
+}
+
+// Indexes for performance
+@@index([startsAt, professionalId], map: "idx_appointments_schedule")
+@@index([customerId], map: "idx_appointments_customer")
+@@index([status, startsAt], map: "idx_appointments_status_time")
+@@index([organizationId, sentAt], map: "idx_notifications_org_sent")
+@@index([userId, status], map: "idx_notifications_user_status")
+@@index([organizationId, customerId], map: "idx_loyalty_org_customer")
+@@index([organizationId, runDate], map: "idx_birthday_logs")
+@@index([organizationId, createdAt], map: "idx_audit_logs")
+@@index([currentStock, minThreshold], map: "idx_inventory_stock_alert")
+@@index([organizationId, date], map: "idx_waitlist_org_date")
